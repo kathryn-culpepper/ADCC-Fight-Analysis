@@ -11,12 +11,12 @@ library(readr)
 library(dplyr)
 library(nnet)
 library(ggplot2)
-install.packages("car")
+#install.packages("car")
 library(car)
 ```
 
 ```{r}
-
+library(clustMixType)
 ```
 
 ## Downloading and Cleaning Data
@@ -52,60 +52,98 @@ unique(df$victory_method)
 ```
 
 ```{r}
-#find and remove colinearity
+unique(df$victory_method)
+as.data.frame(table(df$victory_method))
+df <- df %>%
+  filter(victory_method %in% c("DECISION", "POINTS", "SUBMISSION")) %>%
+  mutate(
+    victory_method = droplevels(as.factor(victory_method)),
+    victory_method = relevel(victory_method, ref = "POINTS")
+  )
 
+# Verify the counts and levels
+df =  subset(df, select = -total_points) #remove colinearity
+table(df$victory_method)
 ```
 
 ## Creating MLM Model
 
 ```{r three}
 #use logistic glm b/c categorical and yes/no results
+#df =  subset(df, select = -total_points) #remove colinearity
 mlm <- multinom(victory_method ~ winner_points + loser_points + female + year + 
-                absolute + weight_class + importance + total_points, 
+                absolute + weight_class + importance, 
                 data = df)
 
 summary(mlm)
-vif(mlm)
 ```
+
+## P-Values of the Model
 
 ```{r}
 z <- summary(mlm)$coefficients / summary(mlm)$standard.errors
 p_values <- (1 - pnorm(abs(z), 0, 1)) * 2
 print(p_values)
-print(z
+print(z)
 ```
 
-Weight class,
-
-## Clustering Model
+## Evaluating MLM Model
 
 ```{r}
+#evaluating the model
+car::Anova(mlm)
+```
 
-kp_model <- kproto(x = df, k = 3, nstart = 10)
+Only year and importance had an effect on the victory method of the fight. This means that gender and weight class should not affect winning method, meaning that training does not have to be individualized for these groups. The significance of year implies that there is a trend across time of how matches are ending, which could reflect the development of techniques and strategies for the sport. Significance also has an effect on the type of victory method, implying that some mechanism causes the importance of the match to change how it is fought, possibly through different psychological states or mindsets, or through the increase of skill in the opponents in the final matches. The mechanism behind how this change happens would be of interest to further research.
+
+```{r}
+df_prop <- df |>
+  count(year, victory_method) |>
+  group_by(year) |>
+  mutate(prop = n / sum(n))
+
+ggplot(df_prop, aes(x = year, y = prop, fill = victory_method)) +
+  geom_col() +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "year", y = "Share of Observations", fill = "victory_method") +
+  theme_minimal()
+```
+
+The data here shows a trend towards more victories being determied by decision rather than points or submission.
+
+## Clustering Mode
+
+These factors were removed from the data set for the clustering algorithm in order to provide more meaningful clusters that reflect factors a coach could control during training, giving it more real life application.
+
+```{r}
+#changes to data for second model
+dfc =  subset(df, select = -year)
+dfc =  subset(dfc, select = -winner_name)
+dfc =  subset(dfc, select = -loser_name)
+```
+
+```{r}
+#creating the models
+kp_model <- kproto(x = dfc, k = 3, nstart = 10) 
 kp_model$center
 kp_model$size
 ```
 
-```{r}
-install.packages("clustMixType")
-library(clustMixType)
-```
+The Two
 
 ```{r}
 
 set.seed(123)
 
-# 1. Estimate a fixed lambda for consistent distance scaling across k
-est_lambda <- lambdaest(df, verbose = FALSE)
+est_lambda <- lambdaest(dfc, verbose = FALSE)
 
-# 2. Run kproto for k = 1 to 10 and extract tot.withinss
 k_values <- 1:10
 tot_withinss <- sapply(k_values, function(k) {
   model <- kproto(
-    x = df, 
+    x = dfc, 
     k = k, 
     lambda = est_lambda, 
-    nstart = 10,      # Multiple random starts prevent local minima
+    nstart = 10,  
     verbose = FALSE
   )
   model$tot.withinss
@@ -122,7 +160,25 @@ ggplot(elbow_df, aes(x = k, y = tot_withinss)) +
     title = "Elbow Method for k-Prototypes",
     x = "Number of Clusters (k)",
     y = "Total Within-Cluster Distance (tot.withinss)"
-  ) +
-  theme_minimal()
+  ) 
+```
 
+```{r}
+#silhouette scores
+val <- validation_kproto(
+  method = "silhouette", 
+  data = dfc, 
+  k = 3:4,        # Range of clusters to test
+  nstart = 5      # Number of random initializations for stability
+)
+
+val$k_opt         
+val$indices  
+```
+
+The results of the clustering algorithm show good clustering results for k = 3 and k = 4 clusters, with a best cluster size of k = 3. The clusters show two groups who end with an RNC in the 1st weight class, each with different fight importances. The last groups was ended with an Armbar in the 4th weight class, with a relatively low importance. This clustering might suggest that different submissions have different success in different weight classes.
+
+```{r}
+kp_model <- kproto(x = dfc, k = 3, nstart = 10) 
+kp_model$center
 ```
